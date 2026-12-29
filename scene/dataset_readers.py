@@ -142,7 +142,7 @@ def storePly(path, xyz, rgb):
     ply_data = PlyData([vertex_element])
     ply_data.write(path)
 
-def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8):
+def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8, n_views=0):
     try:
         cameras_extrinsic_file = os.path.join(path, "sparse/0", "images.bin")
         cameras_intrinsic_file = os.path.join(path, "sparse/0", "cameras.bin")
@@ -200,6 +200,19 @@ def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8):
     train_cam_infos = [c for c in cam_infos if train_test_exp or not c.is_test]
     test_cam_infos = [c for c in cam_infos if c.is_test]
 
+    if n_views > 0:
+        # repro: FSGS / DropGaussian sparse split: n views evenly (np.linspace, Python-3 rounding) from the non-test
+        # images, initial points from those n views only (<n>_views/dense/fused.ply, made by the n-view COLMAP pipeline)
+        assert eval, "--n_views needs --eval"
+        idx_sub = [round(i) for i in np.linspace(0, len(train_cam_infos) - 1, n_views)]
+        train_cam_infos = [c for idx, c in enumerate(train_cam_infos) if idx in idx_sub]
+        assert len(train_cam_infos) == n_views
+        split_file = os.path.join(path, f"{n_views}_views", "split.json")
+        if os.path.exists(split_file):
+            with open(split_file) as f:
+                want = sorted(os.path.splitext(n)[0] for n in json.load(f)["train"])
+            assert sorted(os.path.splitext(c.image_name)[0] for c in train_cam_infos) == want, "train views differ from split.json"
+
     nerf_normalization = getNerfppNorm(train_cam_infos)
 
     ply_path = os.path.join(path, "sparse/0/points3D.ply")
@@ -212,6 +225,8 @@ def readColmapSceneInfo(path, images, depths, eval, train_test_exp, llffhold=8):
         except:
             xyz, rgb, _ = read_points3D_text(txt_path)
         storePly(ply_path, xyz, rgb)
+    if n_views > 0:
+        ply_path = os.path.join(path, f"{n_views}_views", "dense", "fused.ply")
     try:
         pcd = fetchPly(ply_path)
     except:
@@ -270,7 +285,7 @@ def readCamerasFromTransforms(path, transformsfile, depths_folder, white_backgro
             
     return cam_infos
 
-def readNerfSyntheticInfo(path, white_background, depths, eval, extension=".png"):
+def readNerfSyntheticInfo(path, white_background, depths, eval, extension=".png", n_views=0):
 
     depths_folder=os.path.join(path, depths) if depths != "" else ""
     print("Reading Training Transforms")
@@ -281,6 +296,14 @@ def readNerfSyntheticInfo(path, white_background, depths, eval, extension=".png"
     if not eval:
         train_cam_infos.extend(test_cam_infos)
         test_cam_infos = []
+
+    if n_views > 0:
+        # repro: DietNeRF / FreeNeRF / FSGS 8-view Blender split (indices into transforms_train.json); test set every
+        # 8th test image (25), as in DNGaussian / FSGS / CoR-GS / AD-GS
+        assert n_views == 8, "Blender sparse split is defined for 8 views"
+        train_cam_infos = [c for idx, c in enumerate(train_cam_infos) if idx in [2, 16, 26, 55, 73, 76, 86, 93]]
+        assert len(train_cam_infos) == n_views
+        test_cam_infos = test_cam_infos[::8]
 
     nerf_normalization = getNerfppNorm(train_cam_infos)
 

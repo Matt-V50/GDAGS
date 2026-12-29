@@ -55,6 +55,7 @@ class ModelParams(ParamGroup):
         self._white_background = False
         self.train_test_exp = False
         self.data_device = "cuda"
+        self.n_views = 0  # > 0: FSGS / DropGaussian sparse split (see readColmapSceneInfo); 8 on Blender: DietNeRF split
         self.eval = False
         super().__init__(parser, "Loading Parameters", sentinel)
 
